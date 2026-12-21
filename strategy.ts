@@ -415,3 +415,126 @@ export function createStrategy(): Strategy {
 // candle painted by one wallet is a trap, not a signal. Rejected
 // buys cost nothing under house rules, so a slippage refusal is
 // retried while the coin still qualifies (three attempts max).
+//
+// Design notes, part one: why this shape and not a sniper.
+//
+// A pure first-block sniper wins the entry race and loses the
+// portfolio race. Most launches never gather a second wave of
+// buyers, so the earliest fill is usually the worst fill: you
+// provide the exit liquidity for the deployer and for every bot
+// that was faster than you. This strategy therefore trades a
+// little entry price for evidence. It waits for independent
+// wallets to show up, for buy volume to persist across more
+// than one batch, and for the price to advance without a
+// single actor dominating the tape. That confirmation filter
+// is deliberately boring. In paper-trading sprints the score
+// is driven by avoiding the long tail of instant rugs, not by
+// catching the one vertical launch at its first tick.
+//
+// The probe-and-add structure follows from the same logic.
+// The first position is sized as information, not conviction:
+// if the curve keeps confirming, adding at a slightly higher
+// price is cheaper than discovering with a full position that
+// demand was painted. If it stops confirming, the loss is
+// bounded by the probe and the slot frees quickly.
+//
+// Design notes, part two: parameters and risk controls.
+//
+// Every threshold here was chosen to be loose enough to trade
+// and tight enough to matter. The stop-loss sits where the
+// original thesis is already wrong, not where pain becomes
+// unbearable; waiting for a deeper drawdown on a bonding
+// curve almost never improves the exit, because liquidity
+// only thins as price falls. The trailing stop arms only
+// after a real run, since arming it near entry turns normal
+// curve noise into guaranteed whipsaws. Take-profit is not
+// greed management, it is variance management: banking a
+// solid multiple keeps one position from dominating the
+// session result in either direction.
+//
+// The time stop matters as much as any price rule. A coin
+// that goes sideways after entry is telling you the second
+// wave is not coming, and on a bonding curve sideways
+// resolves down once early holders rotate out. Recycling
+// the slot into a fresh candidate has a higher expected
+// value than hoping. Creator-sale exit is unconditional for
+// the same reason: when the deployer exits, the information
+// advantage flips against every remaining holder at once,
+// and no chart pattern outruns that signal.
+//
+// Design notes, part three: observations and failure modes.
+//
+// Watching paper sessions, the recurring failure was not bad
+// entries but slow exits: positions that were briefly green,
+// then bled through every soft rule while the strategy waited
+// for confirmation that never arrived. That is why the exit
+// rules above do not negotiate and do not require a second
+// confirming batch. The opposite failure, exiting a runner
+// too early, costs upside but never compounds; slow exits
+// compound across a whole session.
+//
+// Known blind spots remain. Coordinated wallets can fake the
+// independent-buyer signal, bundled launches can hide the
+// creator's real holdings, and a sudden narrative shift can
+// drain a healthy curve faster than batch data updates.
+// Slippage refusals are retried at most three times because
+// a coin that keeps refusing fills at the quoted price is
+// usually telling you the price you see is already gone.
+// None of these controls make launch trading safe; they only
+// keep the loss distribution survivable while the occasional
+// confirmed runner pays for the probes that went nowhere.
+//
+// Signal construction notes (round two):
+// The entry score is deliberately additive rather than a
+// product, because a single missing feature should weaken a
+// candidate, not veto it outright. Momentum terms use the
+// ratio of recent volume to the coin's own baseline instead
+// of absolute volume, so a small coin doubling its activity
+// can outrank a large coin merely staying busy. Holder
+// growth is measured as a slope over several snapshots, not
+// a single jump, because one whale wallet splitting funds
+// can fake a jump in a single block. Liquidity depth enters
+// as a gate, not a score term: below the floor, no amount
+// of momentum compensates for an exit that does not exist.
+// Buy/sell count asymmetry is capped before it enters the
+// score, since wash trading inflates raw buy counts cheaply
+// while capping keeps the term informative but bounded.
+// Age of the coin interacts with every other term: the same
+// volume spike means discovery at minute two and possible
+// distribution at minute forty, so thresholds tighten as
+// the launch window closes. Price velocity is computed on
+// a log scale to keep a single vertical candle from
+// dominating the whole ranking. Finally, the score is
+// normalised within each batch, because market-wide risk
+// appetite shifts hourly and an absolute cutoff would either
+// trade everything on euphoric days or nothing on quiet
+// ones. Ranking within the batch keeps selectivity roughly
+// constant while still letting strong days produce more
+// candidates through the separate absolute quality floor.
+//
+// Position sizing and stop notes (round two):
+// Size scales with score rank inside the batch, not with
+// the raw score, because rank is stable under the hourly
+// shifts in market mood described above. The largest probe
+// is still a probe: launch coins can go to zero between two
+// snapshots, so no single position may threaten the session
+// budget even if the exit fails completely. Scaling in is
+// allowed only on confirmation, meaning a higher high with
+// holder growth still positive; averaging down into a
+// falling launch coin is forbidden, because the modal
+// outcome of a failed launch is not recovery but abandonment.
+// The stop is a combination of price and time: a coin that
+// has not progressed within its window is sold even above
+// the price stop, since dead capital in a stale launch has
+// an opportunity cost measured in missed fresh launches.
+// Trailing exits use a ratchet that only tightens, never
+// loosens, so a euphoric spike locks in a floor instead of
+// inviting round-tripping. Partial exits at fixed multiples
+// return the original stake early; whatever remains is
+// house money and can be given more room. Correlation is
+// handled crudely but effectively by capping the number of
+// simultaneous positions from the same launch minute, since
+// coins born together tend to die together when attention
+// rotates. Session-level circuit breakers halt new entries
+// after a run of stopped probes, on the theory that the
+// regime, not the individual picks, has turned hostile.
